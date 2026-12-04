@@ -1,66 +1,61 @@
-#pragma once
-#include <cstddef>
-#include <istream>
-#include <string>
-#include <vector>
+#include "walk/grid.hpp"
+#include <algorithm>
+#include <queue>
+#include <stdexcept>
 
 namespace walk {
-/// Index of a cell in the flattened grid.
-using Cell = std::size_t;
+Grid Grid::read(std::istream& input) {
+    Grid grid;
+    std::string line;
+    std::size_t width = 0;
+    while (std::getline(input, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!width) width = line.size();
+        if (line.empty() || line.size() != width)
+            throw std::invalid_argument("Map rows must be nonempty and equally wide");
+        if (line.find_first_not_of("#.SAB") != std::string::npos)
+            throw std::invalid_argument("Unknown map symbol");
+        if (line.size() > 10000 - grid.size())
+            throw std::invalid_argument("Map exceeds 10000 cells");
+        grid.tiles_ += line;
+    }
+    if (input.bad()) throw std::runtime_error("Map read failed");
+    for (char marker : std::string("SAB")) {
+        if (std::count(grid.tiles_.begin(), grid.tiles_.end(), marker) != 1)
+            throw std::invalid_argument(std::string("Map needs exactly one ") + marker);
+    }
+    grid.start_ = grid.tiles_.find('S');
+    grid.edges_.resize(grid.size());
+    for (Cell cell = 0; cell < grid.size(); ++cell) {
+        if (grid.tile(cell) != '.' && grid.tile(cell) != 'S') continue;
+        auto append = [&](Cell other) {
+            if (grid.tile(other) != '#') grid.edges_[cell].push_back(other);
+        };
+        if (cell >= width) append(cell - width);
+        if (cell % width > 0) append(cell - 1);
+        if (cell % width + 1 < width) append(cell + 1);
+        if (cell + width < grid.size()) append(cell + width);
+    }
 
-/**
- * @brief Represents a grid with a starting cell, walls and two exits.
- */
-class Grid {
-public:
-    /**
-     * @brief Reads and validates a grid from a text stream.
-     * @param input Stream containing the map rows.
-     * @return The parsed grid with its adjacency lists and reachable cells.
-     * @throws std::invalid_argument If the map is invalid or neither exit is reachable.
-     * @throws std::runtime_error If reading the stream fails.
-     */
-    static Grid read(std::istream& input);
-
-    /**
-     * @brief Returns the starting cell marked with S.
-     * @return Index of the starting cell.
-     */
-    Cell start() const { return start_; }
-
-    /**
-     * @brief Returns the map character at a given cell.
-     * @param cell Index of the cell.
-     * @return Character representing the cell.
-     * @throws std::out_of_range If the cell index is invalid.
-     */
-    char tile(Cell cell) const { return tiles_.at(cell); }
-
-    /**
-     * @brief Returns the possible moves from a cell.
-     * @param cell Index of the cell.
-     * @return Reference to the list of neighboring cells; empty for walls and exits.
-     * @throws std::out_of_range If the cell index is invalid.
-     */
-    const std::vector<Cell>& neighbors(Cell cell) const { return edges_.at(cell); }
-
-    /**
-     * @brief Returns the non-exit walkable cells reachable from S.
-     * @return Reference to the list of reachable transient cells.
-     */
-    const std::vector<Cell>& interior() const { return interior_; }
-
-    /**
-     * @brief Returns the total number of cells in the grid.
-     * @return Number of cells, including walls and exits.
-     */
-    std::size_t size() const { return tiles_.size(); }
-private:
-    /// Creates an empty grid for use by read().
-    Grid() = default;
-    std::string tiles_; ///< Map characters stored in row-major order.
-    Cell start_ = 0; ///< Index of the starting cell.
-    std::vector<std::vector<Cell>> edges_; ///< Possible moves for each cell.
-    std::vector<Cell> interior_; ///< Reachable transient cells.
-};
+    std::queue<Cell> pending;
+    std::vector<bool> seen(grid.size(), false);
+    pending.push(grid.start_);
+    seen[grid.start_] = true;
+    bool reaches_exit = false;
+    while (!pending.empty()) {
+        Cell cell = pending.front();
+        pending.pop();
+        grid.interior_.push_back(cell);
+        for (Cell next : grid.neighbors(cell)) {
+            if (grid.tile(next) == 'A' || grid.tile(next) == 'B') {
+                reaches_exit = true;
+            } else if (!seen[next]) {
+                seen[next] = true;
+                pending.push(next);
+            }
+        }
+    }
+    if (!reaches_exit) throw std::invalid_argument("Neither exit is reachable from S");
+    return grid;
+}
 }
